@@ -1,4 +1,3 @@
-
 # Build an installable Refigho Debug APK for testing on the existing app.
 name: Build Refigho Test APK
 
@@ -8,7 +7,13 @@ concurrency:
 
 on:
   push:
-    branches: [main, master, 'release/**', 'feature/**', 'chore/**', 'refigho-final-work']
+    branches:
+      - main
+      - master
+      - 'release/**'
+      - 'feature/**'
+      - 'chore/**'
+      - refigho-final-work
   workflow_dispatch:
 
 permissions:
@@ -18,13 +23,17 @@ jobs:
   build-apk:
     runs-on: ubuntu-latest
 
-    env:
-      REFIGHO_VERSION_CODE: ${{ github.run_number + 76 }}
-      APP_VERSION: 1.0.${{ github.run_number + 76 }}
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Calculate test version
+        shell: bash
+        run: |
+          VERSION_CODE=$((GITHUB_RUN_NUMBER + 76))
+          echo "REFIGHO_VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
+          echo "APP_VERSION=1.0.$VERSION_CODE" >> "$GITHUB_ENV"
+          echo "Test version: 1.0.$VERSION_CODE"
 
       - name: Set up Node.js 24
         uses: actions/setup-node@v4
@@ -46,6 +55,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Accept Android SDK licenses and install Android 36
+        shell: bash
         run: |
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           SDK_MANAGER="$(command -v sdkmanager || find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)"
@@ -59,6 +69,7 @@ jobs:
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
 
       - name: Configure Refigho debug signing key
+        shell: bash
         run: |
           test -s android/debug-signing-key.b64
           mkdir -p "$HOME/.android"
@@ -71,34 +82,48 @@ jobs:
             -alias androiddebugkey
 
       - name: Configure test version code
+        shell: bash
         run: |
           python3 - <<'PY'
           from pathlib import Path
+          import os
 
           path = Path("android/app/build.gradle")
           source = path.read_text()
 
           old = 'def appVersionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInteger()'
+
           new = 'def appVersionCode = (System.getenv("REFIGHO_VERSION_CODE") ?: System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInteger()'
 
           if old in source:
               source = source.replace(old, new, 1)
           elif new not in source:
-              raise SystemExit("Could not safely update appVersionCode in android/app/build.gradle")
+              raise SystemExit(
+                  "Could not safely update appVersionCode in android/app/build.gradle"
+              )
 
           path.write_text(source)
-          print("Test version code:", "${{ env.REFIGHO_VERSION_CODE }}")
+
+          print(
+              "Test version code:",
+              os.environ.get("REFIGHO_VERSION_CODE")
+          )
           PY
 
       - name: Provision offline Persian neural TTS assets
+        shell: bash
         run: |
           mkdir -p android/app/libs android/app/src/main/assets/offline_tts/gyro
 
-          curl --http1.1 --location --fail --continue-at - --retry 12 --retry-all-errors --retry-delay 3 --connect-timeout 30 --max-time 900 \
+          curl --http1.1 --location --fail --continue-at - \
+            --retry 12 --retry-all-errors --retry-delay 3 \
+            --connect-timeout 30 --max-time 900 \
             "https://huggingface.co/csukuangfj/sherpa-onnx-libs/resolve/main/android/aar/sherpa-onnx-1.10.41.aar" \
             -o android/app/libs/sherpa-onnx.aar
 
-          curl --http1.1 --location --fail --continue-at - --retry 12 --retry-all-errors --retry-delay 3 --connect-timeout 30 --max-time 900 \
+          curl --http1.1 --location --fail --continue-at - \
+            --retry 12 --retry-all-errors --retry-delay 3 \
+            --connect-timeout 30 --max-time 900 \
             "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-fa_IR-gyro-medium.tar.bz2" \
             -o /tmp/gyro.tar.bz2
 
@@ -113,23 +138,29 @@ jobs:
           cp "$MODEL" android/app/src/main/assets/offline_tts/gyro/model.onnx
           cp "$TOKENS" android/app/src/main/assets/offline_tts/gyro/tokens.txt
 
-          curl --http1.1 --location --fail --continue-at - --retry 12 --retry-all-errors --retry-delay 3 --connect-timeout 30 --max-time 900 \
+          curl --http1.1 --location --fail --continue-at - \
+            --retry 12 --retry-all-errors --retry-delay 3 \
+            --connect-timeout 30 --max-time 900 \
             "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/espeak-ng-data.tar.bz2" \
             -o /tmp/espeak-ng-data.tar.bz2
 
-          tar -xjf /tmp/espeak-ng-data.tar.bz2 -C android/app/src/main/assets/offline_tts/
+          tar -xjf /tmp/espeak-ng-data.tar.bz2 \
+            -C android/app/src/main/assets/offline_tts/
 
           test -s android/app/src/main/assets/offline_tts/gyro/model.onnx
           test -s android/app/src/main/assets/offline_tts/gyro/tokens.txt
           test -d android/app/src/main/assets/offline_tts/espeak-ng-data
 
       - name: Bundle offline Persian wake-word recognition model
+        shell: bash
         run: |
           mkdir -p android/app/src/main/assets/wake
 
           MODEL_NAME="vosk-model-small-fa-0.42"
 
-          curl --http1.1 --location --fail --continue-at - --retry 12 --retry-all-errors --retry-delay 3 --connect-timeout 30 --max-time 900 \
+          curl --http1.1 --location --fail --continue-at - \
+            --retry 12 --retry-all-errors --retry-delay 3 \
+            --connect-timeout 30 --max-time 900 \
             "https://alphacephei.com/vosk/models/${MODEL_NAME}.zip" \
             -o "/tmp/${MODEL_NAME}.zip"
 
@@ -141,11 +172,13 @@ jobs:
 
           test -s "/tmp/${MODEL_NAME}.zip"
 
-          cp "/tmp/${MODEL_NAME}.zip" "android/app/src/main/assets/wake/${MODEL_NAME}.zip"
+          cp "/tmp/${MODEL_NAME}.zip" \
+            "android/app/src/main/assets/wake/${MODEL_NAME}.zip"
 
           ls -lh "android/app/src/main/assets/wake/${MODEL_NAME}.zip"
 
       - name: Install dependencies and build web bundle
+        shell: bash
         run: |
           bun install --frozen-lockfile
           npm run lint
@@ -154,11 +187,13 @@ jobs:
 
       - name: Build Debug APK for testing
         working-directory: android
+        shell: bash
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
       - name: Verify Debug APK signature and package metadata
+        shell: bash
         run: |
           APK="android/app/build/outputs/apk/debug/app-debug.apk"
           APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
@@ -174,6 +209,7 @@ jobs:
           ls -lh "$APK"
 
       - name: Rename APK for easy installation
+        shell: bash
         run: |
           cp android/app/build/outputs/apk/debug/app-debug.apk refigho.apk
 
@@ -189,8 +225,8 @@ jobs:
         if: github.ref != 'refs/heads/main' && github.ref != 'refs/heads/master'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: test-v${{ env.APP_VERSION }}
-          name: رفیقو - نسخه آزمایشی ${{ env.APP_VERSION }}
+          tag_name: test-run-${{ github.run_number }}
+          name: رفیقو - نسخه آزمایشی شماره ${{ github.run_number }}
           body: |
             نسخه آزمایشی Debug رفیقو.
             این نسخه برای نصب و آزمایش روی نسخه قبلی ساخته شده است.
